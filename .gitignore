@@ -1,0 +1,13 @@
+# Données d'observation et sorties générées
+data/
+*.csv
+*.fits
+*.npy
+reports/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env

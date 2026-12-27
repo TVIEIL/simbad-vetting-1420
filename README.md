@@ -1,3 +1,5 @@
+![SIMBAD Vetting 1420](assets/banner.jpeg)
+
 # simbad-vetting-1420
 
 Pipeline local modulaire de détection, *vetting* (vérification préalable) et rédaction de rapports d'anomalies pour des observations radioastronomiques sur la raie HI (1420,405 MHz).

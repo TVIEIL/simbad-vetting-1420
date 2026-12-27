@@ -11,3 +11,7 @@ __pycache__/
 .venv/
 venv/
 .env
+
+# Exceptions : suivre le catalogue radio local
+!data/catalogs/
+!data/catalogs/local_radio_catalog.csv

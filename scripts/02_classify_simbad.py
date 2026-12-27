@@ -1,53 +1,89 @@
+import multiprocessing as mp
 from pathlib import Path
 from astropy import units as u
 from astropy.coordinates import SkyCoord
 from astroquery.simbad import Simbad
 import pandas as pd
 
-# Serveurs SIMBAD testés dans l'ordre de priorité
+# Serveurs SIMBAD reconnus par astroquery 0.4.12 (ordre de priorité)
 SIMBAD_SERVERS = [
+    "simbad.idia.ac.za",        # Miroir officiel IDIA (Afrique du Sud)
     "simbad.cds.unistra.fr",    # Serveur principal CDS Strasbourg
-    "simbad.cfa.harvard.edu",   # Miroir officiel CfA Harvard
+    "simbad.harvard.edu",       # Miroir officiel CfA Harvard
 ]
 
-# Catalogue local de secours si tous les serveurs SIMBAD sont indisponibles
-FALLBACK_SOURCES = [
-    ("Cyg A", 299.8681, 40.7339),
-    ("Cas A", 350.8500, 58.8150),
-    ("M31", 10.6847, 41.2687),
-    ("Tau A (Crab)", 83.6331, 22.0145),
-    ("Vir A (M87)", 187.7059, 12.3911),
-]
+LOCAL_CATALOG_PATH = Path("data/catalogs/local_radio_catalog.csv")
 
 
-def classify_source_fallback(coord, radius_arcsec=60):
-    """Vérifie la proximité avec le catalogue local de secours."""
-    for name, ref_ra, ref_dec in FALLBACK_SOURCES:
-        ref_coord = SkyCoord(ra=ref_ra, dec=ref_dec, unit=(u.deg, u.deg))
-        if coord.separation(ref_coord) <= radius_arcsec * u.arcsec:
-            print(f"  [fallback local] Correspondance trouvée : {name}")
-            return True
+def load_local_catalog(catalog_path=LOCAL_CATALOG_PATH):
+    """Charge le catalogue radio local et pré-calcule les coordonnées SkyCoord."""
+    df = pd.read_csv(catalog_path)
+    coords = SkyCoord(
+        ra=df["RA"].values, dec=df["DEC"].values, unit=(u.deg, u.deg)
+    )
+    return df, coords
+
+
+def _query_worker(server, ra, dec, radius_arcsec, queue):
+    """Exécuté dans un sous-processus isolé pour pouvoir être tué après timeout."""
+    try:
+        coord = SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg))
+        simbad_client = Simbad()
+        simbad_client.server = server
+        result_table = simbad_client.query_region(
+            coord, radius=radius_arcsec * u.arcsec
+        )
+        queue.put(("ok", result_table is not None and len(result_table) > 0))
+    except Exception as e:
+        queue.put(("error", type(e).__name__))
+
+
+def classify_source_fallback(coord, local_df, local_coords, radius_arcsec=60):
+    """Vérifie la proximité avec le catalogue local de secours (vectorisé)."""
+    separations = coord.separation(local_coords)
+    min_idx = separations.argmin()
+    if separations[min_idx] <= radius_arcsec * u.arcsec:
+        match = local_df.iloc[min_idx]
+        print(
+            f"  [fallback local] Correspondance trouvée : {match['name']} "
+            f"({match['type']}, sep={separations[min_idx].arcsec:.1f}\")"
+        )
+        return True
     return False
 
 
-def classify_source(ra, dec, radius_arcsec=5):
-    """Interroge les serveurs SIMBAD en cascade, avec repli local en dernier recours."""
+def classify_source(ra, dec, local_df, local_coords, radius_arcsec=5, timeout=15):
+    """Interroge les serveurs SIMBAD avec un timeout strict de 15s, puis repli local."""
     coord = SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg))
 
     for server in SIMBAD_SERVERS:
-        try:
-            simbad_client = Simbad()
-            simbad_client.server = server
-            result_table = simbad_client.query_region(
-                coord, radius=radius_arcsec * u.arcsec
-            )
-            print(f"  [{server}] Requête réussie")
-            return result_table is not None and len(result_table) > 0
-        except Exception as e:
-            print(f"  [alerte] {server} indisponible ({type(e).__name__})")
+        queue = mp.Queue()
+        proc = mp.Process(
+            target=_query_worker, args=(server, ra, dec, radius_arcsec, queue)
+        )
+        proc.start()
+        proc.join(timeout=timeout)
+
+        if proc.is_alive():
+            proc.terminate()
+            proc.join()
+            print(f"  [alerte] {server} ne répond pas (timeout {timeout}s)")
+            continue
+
+        if not queue.empty():
+            status, value = queue.get()
+            if status == "ok":
+                print(f"  [{server}] Requête réussie")
+                return value
+            else:
+                print(f"  [alerte] {server} indisponible ({value})")
+        else:
+            print(f"  [alerte] {server} indisponible (aucune réponse)")
 
     print("  -> Repli sur le catalogue local")
-    return classify_source_fallback(coord, radius_arcsec=max(radius_arcsec, 60))
+    return classify_source_fallback(
+        coord, local_df, local_coords, radius_arcsec=max(radius_arcsec, 60)
+    )
 
 
 def process_quarantine(
@@ -57,12 +93,19 @@ def process_quarantine(
     dec_col="DEC",
     radius_arcsec=5,
 ):
+    local_df, local_coords = load_local_catalog()
+    print(f"Catalogue local chargé : {len(local_df)} références ({LOCAL_CATALOG_PATH})")
+
     df = pd.read_csv(quarantine_path)
 
     known_sources = []
     for _, row in df.iterrows():
         is_known = classify_source(
-            row[ra_col], row[dec_col], radius_arcsec=radius_arcsec
+            row[ra_col],
+            row[dec_col],
+            local_df,
+            local_coords,
+            radius_arcsec=radius_arcsec,
         )
         known_sources.append(is_known)
 
@@ -82,7 +125,7 @@ if __name__ == "__main__":
     process_quarantine(
         quarantine_path="data/quarantine/quarantine.csv",
         output_path="data/quarantine/classified_anomalies.csv",
-        ra_col="RA",          # À adapter selon le nom réel des colonnes
+        ra_col="RA",
         dec_col="DEC",
         radius_arcsec=5,
     )

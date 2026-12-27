@@ -11,7 +11,7 @@ import astropy.units as u
 # --- Paramètres de la station (à ajuster si besoin) ---
 OBS_LAT = 49.070      # Latitude en degrés (Nord)
 OBS_LON = 2.310       # Longitude en degrés (Est)
-OBS_HEIGHT = 100.0    # Altitude en mètres
+OBS_HEIGHT = 120.0    # Altitude en mètres
 AZ_DEG = 245.0        # Azimut fixe de la parabole (degrés)
 ALT_DEG = 30.0        # Élévation fixe de la parabole (degrés)
 

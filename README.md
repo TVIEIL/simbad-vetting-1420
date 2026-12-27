@@ -9,13 +9,17 @@ Pipeline local modulaire de détection, *vetting* (vérification préalable) et 
 ```text
 simbad-vetting-1420/
 ├── scripts/
-│   ├── 01_detect_anomalies.py   # Filtrage statistique robuste (médiane / MAD)
-│   ├── 02_classify_simbad.py    # Croisement avec Simbad via astroquery
-│   └── 03_generate_report.py    # Génération du rapport Markdown via Ollama
-├── data/                        # Ignoré par Git
-│   ├── raw/                     # Données brutes d'observation (.csv)
-│   ├── quarantine/              # Anomalies isolées et classifiées
-│   └── reports/                 # Rapports scientifiques générés (.md)
+│   ├── 00_prepare_watcher_csv.py   # Sélecteur CSV interactif et calcul RA/DEC (AZ=245°, ALT=30°)
+│   ├── 01_detect_anomalies.py      # Filtrage statistique robuste (médiane / MAD, seuil auto)
+│   ├── 02_classify_simbad.py       # Croisement SIMBAD en cascade + circuit breaker local
+│   ├── 03_generate_report.py       # Génération du rapport Markdown via Ollama
+│   └── build_local_catalog_5000.py # Génération/extension du catalogue radio local (VizieR NVSS)
+├── data/                           # Ignoré par Git (sauf fichiers déjà suivis)
+│   ├── raw/                        # Données brutes d'observation (.csv) et watcher_prepared.csv
+│   ├── catalogs/                   # Catalogue radio local de secours (5 000 sources NVSS 1,4 GHz)
+│   ├── quarantine/                 # Anomalies isolées et classifiées
+│   └── reports/                    # Rapports scientifiques générés (.md)
+├── run_pipeline.sh                 # Orchestration complète du pipeline
 ├── .gitignore
 ├── requirements.txt
 └── README.md
@@ -51,7 +55,7 @@ pip install -r requirements.txt
 Installer Ollama sous Linux :
 
 ```bash
-curl -fsSL [https://ollama.com/install.sh](https://ollama.com/install.sh) | sh
+curl -fsSL https://ollama.com/install.sh | sh
 ```
 
 Télécharger le modèle local (le tag par défaut est quantifié en 4 bits, adapté aux cartes graphiques de 6 Go de VRAM) :
@@ -62,13 +66,36 @@ ollama pull llama3:8b
 
 ## Utilisation
 
-Placer le fichier d'observation brut dans `data/raw/observation.csv`, puis lancer les trois étapes depuis la racine du projet (avec l'environnement `simbad-vetting` activé) :
+### Mode automatisé (recommandé)
+
+Placer un ou plusieurs fichiers CSV bruts dans `data/raw/`, puis lancer le pipeline depuis la racine du projet (avec l'environnement `simbad-vetting` activé) :
 
 ```bash
-# 1. Isolation des anomalies statistiques (Z-score robuste)
+# Mode interactif : ouvre le sélecteur de fichier CSV dans data/raw/
+./run_pipeline.sh
+
+# Ou en passant directement le chemin d'un fichier
+./run_pipeline.sh data/raw/mon_observation.csv
+```
+
+### Reconstruire ou étendre le catalogue local (optionnel)
+
+Le catalogue local (`data/catalogs/local_radio_catalog.csv`) contient 5 000 références issues du catalogue radio NVSS à 1,4 GHz (`VIII/65/nvss` via VizieR). Pour le régénérer :
+
+```bash
+python scripts/build_local_catalog_5000.py
+```
+
+### Exécution étape par étape
+
+```bash
+# 0. Préparation des données Watcher-1420 et calcul des coordonnées RA/DEC
+python scripts/00_prepare_watcher_csv.py
+
+# 1. Isolation des anomalies positives (Z-score robuste, seuil automatique)
 python scripts/01_detect_anomalies.py
 
-# 2. Crossmatch avec le catalogue Simbad
+# 2. Classification SIMBAD en cascade avec bascule définitive en local si hors ligne
 python scripts/02_classify_simbad.py
 
 # 3. Génération du rapport scientifique via Ollama
@@ -79,7 +106,8 @@ Le rapport final est généré dans `data/reports/rapport_scientifique.md`.
 
 ## Paramètres à adapter
 
-Selon le format de tes fichiers CSV et ton modèle local :
-* `scripts/01_detect_anomalies.py` : `flux_col` et `threshold` (défaut : `3.5`).
-* `scripts/02_classify_simbad.py` : `ra_col`, `dec_col` et `radius_arcsec` (défaut : `5`).
+Selon ta station d'observation et ton modèle local :
+* `scripts/00_prepare_watcher_csv.py` : `OBS_LAT`, `OBS_LON`, `OBS_HEIGHT`, `AZ_DEG` (`245.0°`) et `ALT_DEG` (`30.0°`).
+* `scripts/01_detect_anomalies.py` : `flux_col` (`signal_excess_db`) et `threshold` (`"auto"`, 96e percentile borné entre `1.0` et `3.5`).
+* `scripts/02_classify_simbad.py` : `ra_col`, `dec_col`, `radius_arcsec` (défaut : `5`, repli local à `60`). En cas d'échec des 3 miroirs SIMBAD, le script bascule définitivement sur le catalogue local pour le reste de la session.
 * `scripts/03_generate_report.py` : `model` (défaut : `llama3:8b`).

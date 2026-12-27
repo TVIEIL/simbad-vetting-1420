@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-RAW_INPUT="${1:-data/raw/HI_raw_20261112_153302_UTC(2).csv}"
+mkdir -p data/raw data/catalogs data/quarantine data/reports
 
 echo "=================================================="
 echo "  Démarrage du pipeline simbad-vetting-1420"

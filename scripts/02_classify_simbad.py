@@ -4,7 +4,13 @@ from astropy.coordinates import SkyCoord
 from astroquery.simbad import Simbad
 import pandas as pd
 
-# Catalogue local de secours si l'API SIMBAD est indisponible (404 / hors ligne)
+# Serveurs SIMBAD testés dans l'ordre de priorité
+SIMBAD_SERVERS = [
+    "simbad.cds.unistra.fr",    # Serveur principal CDS Strasbourg
+    "simbad.cfa.harvard.edu",   # Miroir officiel CfA Harvard
+]
+
+# Catalogue local de secours si tous les serveurs SIMBAD sont indisponibles
 FALLBACK_SOURCES = [
     ("Cyg A", 299.8681, 40.7339),
     ("Cas A", 350.8500, 58.8150),
@@ -25,16 +31,23 @@ def classify_source_fallback(coord, radius_arcsec=60):
 
 
 def classify_source(ra, dec, radius_arcsec=5):
-    """Interroge SIMBAD, avec repli automatique sur le catalogue local en cas d'erreur."""
+    """Interroge les serveurs SIMBAD en cascade, avec repli local en dernier recours."""
     coord = SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg))
-    try:
-        result_table = Simbad.query_region(
-            coord, radius=radius_arcsec * u.arcsec
-        )
-        return result_table is not None and len(result_table) > 0
-    except Exception as e:
-        print(f"  [alerte] SIMBAD indisponible ({type(e).__name__}) -> repli local")
-        return classify_source_fallback(coord, radius_arcsec=max(radius_arcsec, 60))
+
+    for server in SIMBAD_SERVERS:
+        try:
+            simbad_client = Simbad()
+            simbad_client.server = server
+            result_table = simbad_client.query_region(
+                coord, radius=radius_arcsec * u.arcsec
+            )
+            print(f"  [{server}] Requête réussie")
+            return result_table is not None and len(result_table) > 0
+        except Exception as e:
+            print(f"  [alerte] {server} indisponible ({type(e).__name__})")
+
+    print("  -> Repli sur le catalogue local")
+    return classify_source_fallback(coord, radius_arcsec=max(radius_arcsec, 60))
 
 
 def process_quarantine(

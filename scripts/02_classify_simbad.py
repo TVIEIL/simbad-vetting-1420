@@ -52,38 +52,43 @@ def classify_source_fallback(coord, local_df, local_coords, radius_arcsec=60):
     return False
 
 
-def classify_source(ra, dec, local_df, local_coords, radius_arcsec=5, timeout=15):
-    """Interroge les serveurs SIMBAD avec un timeout strict de 15s, puis repli local."""
+def classify_source(
+    ra, dec, local_df, local_coords, radius_arcsec=5, timeout=15, force_local=False
+):
+    """Interroge SIMBAD avec timeout strict, puis bascule définitivement en local si indisponible."""
     coord = SkyCoord(ra=ra, dec=dec, unit=(u.deg, u.deg))
 
-    for server in SIMBAD_SERVERS:
-        queue = mp.Queue()
-        proc = mp.Process(
-            target=_query_worker, args=(server, ra, dec, radius_arcsec, queue)
-        )
-        proc.start()
-        proc.join(timeout=timeout)
+    if not force_local:
+        for server in SIMBAD_SERVERS:
+            queue = mp.Queue()
+            proc = mp.Process(
+                target=_query_worker, args=(server, ra, dec, radius_arcsec, queue)
+            )
+            proc.start()
+            proc.join(timeout=timeout)
 
-        if proc.is_alive():
-            proc.terminate()
-            proc.join()
-            print(f"  [alerte] {server} ne répond pas (timeout {timeout}s)")
-            continue
+            if proc.is_alive():
+                proc.terminate()
+                proc.join()
+                print(f"  [alerte] {server} ne répond pas (timeout {timeout}s)")
+                continue
 
-        if not queue.empty():
-            status, value = queue.get()
-            if status == "ok":
-                print(f"  [{server}] Requête réussie")
-                return value
+            if not queue.empty():
+                status, value = queue.get()
+                if status == "ok":
+                    print(f"  [{server}] Requête réussie")
+                    return value, False
+                else:
+                    print(f"  [alerte] {server} indisponible ({value})")
             else:
-                print(f"  [alerte] {server} indisponible ({value})")
-        else:
-            print(f"  [alerte] {server} indisponible (aucune réponse)")
+                print(f"  [alerte] {server} indisponible (aucune réponse)")
 
-    print("  -> Repli sur le catalogue local")
-    return classify_source_fallback(
+        print("  -> SIMBAD indisponible : bascule définitive sur le catalogue local pour la session")
+
+    is_known = classify_source_fallback(
         coord, local_df, local_coords, radius_arcsec=max(radius_arcsec, 60)
     )
+    return is_known, True
 
 
 def process_quarantine(
@@ -99,13 +104,15 @@ def process_quarantine(
     df = pd.read_csv(quarantine_path)
 
     known_sources = []
+    force_local = False
     for _, row in df.iterrows():
-        is_known = classify_source(
+        is_known, force_local = classify_source(
             row[ra_col],
             row[dec_col],
             local_df,
             local_coords,
             radius_arcsec=radius_arcsec,
+            force_local=force_local,
         )
         known_sources.append(is_known)
 

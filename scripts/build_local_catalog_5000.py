@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 VIEIL Thierry
+
 """Construit un catalogue radio local étendu (5 000 sources) depuis VizieR (NVSS 1.4 GHz)."""
 from pathlib import Path
 import pandas as pd

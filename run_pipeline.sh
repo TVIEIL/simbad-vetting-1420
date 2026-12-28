@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 VIEIL Thierry
+
+
 set -euo pipefail
 
 mkdir -p data/raw data/catalogs data/quarantine data/reports

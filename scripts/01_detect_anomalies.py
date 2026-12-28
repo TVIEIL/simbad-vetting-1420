@@ -1,3 +1,8 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 VIEIL Thierry
+
 from pathlib import Path
 import numpy as np
 import pandas as pd

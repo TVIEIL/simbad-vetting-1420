@@ -1,3 +1,8 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 VIEIL Thierry
+
 import multiprocessing as mp
 from pathlib import Path
 from astropy import units as u
